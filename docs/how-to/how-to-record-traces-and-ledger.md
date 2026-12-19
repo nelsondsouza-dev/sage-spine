@@ -1,38 +1,25 @@
-# How-to: record traces and the ledger
+# How to record traces and the ledger
 
-Use this guide to emit telemetry with the standard attribute names and to
-record model calls and tool results in the nullable-cost ledger.
+This guide shows you how to emit redacted trace records and persist billing entries safely. Invalid costs fail immediately.
 
-## Emit a turn span
+## Construct a turn or model span
 
-A turn span carries `sage.trace_id`, `sage.agent_id`, `sage.turn_id`, optional
-`sage.badge.session`, and `sage.outcome`. It is named `sage.turn`.
+Call `build_turn_span` when emitting a turn envelope (`sage.turn`). Supply already-safe strings because it accepts no secret list:
 
 ```rust
 use sage_spine::telemetry;
 
 let span = telemetry::build_turn_span(
-    "trace-1",      // sage.trace_id
-    "agent-1",      // sage.agent_id
-    "turn-1",       // sage.turn_id
-    Some("badge-1"),// sage.badge.session (omit with None)
-    "ok",           // sage.outcome
-    42,             // at (caller-supplied millisecond timestamp)
+    "trace-1",
+    "agent-1",
+    "turn-1",
+    Some("badge-1"),
+    "ok",
+    42,
 );
 ```
 
-`SpanEvent` is `{ name, at, attrs }` with `attrs: BTreeMap<String, String>`.
-Serialize it with `serde_json` and hand it to your exporter; the crate does not
-choose one.
-
-> `build_turn_span` does not take secrets and does not scrub. Do not pass
-> secret-bearing strings to it expecting redaction.
-
-## Emit a model-call span with redaction
-
-`build_gen_ai_span` adds `gen_ai.system`, `gen_ai.request.model`,
-`gen_ai.usage.input_tokens`, and `gen_ai.usage.output_tokens`, and scrubs every
-string attribute against the supplied secrets:
+When recording a request that may contain credential-bearing strings, call `build_gen_ai_span` (`gen_ai.request`) with your active secret slice so every string attribute is scrubbed to `[REDACTED]`:
 
 ```rust
 use sage_spine::telemetry;
@@ -52,14 +39,13 @@ let span = telemetry::build_gen_ai_span(
 );
 ```
 
-Every non-empty secret occurrence in a string value becomes `[REDACTED]`.
-Token counts are stringified numbers and are not scrubbed. `scrub_text` and
-`scrub_json` are available directly: `scrub_json` recurses through arrays and
-object values and leaves keys intact.
+Serialize the returned `SpanEvent` (`{ name, at, attrs }`) to your own exporter pipeline. Call `scrub_text` or `scrub_json` directly to sanitize raw strings or JSON payloads.
 
-## Record a usage call (CLI)
+## Log a usage call via CLI
 
-```bash
+Pass `--cost-usd` when provider pricing is known:
+
+```sh
 spine ledger-record-call \
   --trace-id trace-1 \
   --agent-id agent-1 \
@@ -70,17 +56,14 @@ spine ledger-record-call \
   --cost-usd 0.042
 ```
 
-Omit `--cost-usd` when the provider reports no cost. The value is stored as
-`cost_usd: null`, never `0.0`. To record a genuine zero cost, pass
-`--cost-usd 0` explicitly; the row then counts as known.
+Omit `--cost-usd` whenever pricing is unavailable so SQLite stores `NULL` rather than coercing to `0.0`. Pass `--cost-usd 0` explicitly for genuine zero-cost requests; negative, `NaN`, and `inf` values fail validation with exit `2`.
 
-The CLI generates the call `id` as UUIDv7 and `created_at` from the wall clock
-(UTC milliseconds). The JSON response is the stored `UsageCall`.
+## Log calls and tool outcomes in Rust
 
-## Record a usage call (library)
+Open `UsageLedger` in library code to insert both `UsageCall` and child `UsageToolResult` records:
 
 ```rust
-use sage_spine::ledger::{UsageCall, UsageLedger};
+use sage_spine::ledger::{UsageCall, UsageLedger, UsageToolResult};
 
 let ledger = UsageLedger::open(db_path)?;
 ledger.record_call(&UsageCall {
@@ -91,18 +74,9 @@ ledger.record_call(&UsageCall {
     provider: "openai".to_owned(),
     input_tokens: 120,
     output_tokens: 30,
-    cost_usd: Some(0.042), // None stores SQL NULL
+    cost_usd: Some(0.042),
     created_at: 1_700_000_000_000,
 })?;
-```
-
-## Record a tool result (library only)
-
-There is no CLI subcommand for tool results. Library callers record them
-against an existing call; the foreign key rejects an unknown `call_id`:
-
-```rust
-use sage_spine::ledger::UsageToolResult;
 
 ledger.record_tool_result(&UsageToolResult {
     id: "tool-1".to_owned(),
@@ -116,27 +90,15 @@ ledger.record_tool_result(&UsageToolResult {
 })?;
 ```
 
-## Roll up and list
+Passing an unknown `call_id` fails the foreign-key constraint on `usage_tool_results`. Negative token counts or durations violate SQLite `CHECK` constraints.
 
-```bash
-spine ledger-rollup                  # all agents
+## Summarize and inspect rows
+
+Aggregate totals globally or per agent with `ledger-rollup`, and page recent rows newest-first with `ledger-list`:
+
+```sh
 spine ledger-rollup --agent-id agent-1
-spine ledger-list --limit 50          # newest first (default limit 50)
 spine ledger-list --agent-id agent-1 --limit 10
 ```
 
-A `UsageRollup` reports `total_calls`, `total_input_tokens`,
-`total_output_tokens`, `known_cost_usd` (the `SUM(cost_usd)` over known calls),
-`unknown_cost_calls`, `total_tool_results`, and `failed_tool_results`. Always
-read `known_cost_usd` next to `unknown_cost_calls`: the sum intentionally
-excludes unknown-cost calls.
-
-## Failure modes
-
-- Negative `input_tokens` / `output_tokens` / `duration_ms` violate SQLite
-  `CHECK` constraints and return a storage error.
-- A tool result for a missing `call_id` fails the foreign key; no partial row
-  is written.
-- Duplicate call or tool `id` fails the primary key.
-- An empty or oversized `limit` is handled by the library: the limit saturates
-  at `i64::MAX`; there is no maximum-page validation error.
+Read `known_cost_usd` beside `unknown_cost_calls` so unpriced rows are never mistaken for zero spend. Consult the [CLI and store API reference](../reference/cli-and-store-api.md) for table definitions and error variants.

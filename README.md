@@ -1,93 +1,79 @@
 # sage-spine
 
-`sage-spine` is the shared event spine for Sage agent runs. It provides three
-small, independent seams over one SQLite WAL database:
-
-- **Telemetry attributes and redaction** for trace, agent, turn, model, token,
-  and outcome data, using OpenTelemetry `gen_ai.*` and Sage `sage.*` names.
-- **A crash-safe degraded-turn alert outbox** (ADR-0051): a `SpineAlert.tla`-
-  conformant incident/outbox state machine, durable `pending`/`sent`/`arrived`
-  rows, bounded retries, idempotent HTTP delivery, and Telegram `sendMessage`-
-  compatible payloads.
-- **A nullable-cost usage ledger** (ADR-0039): per-call token counts and model
-  cost, with unknown cost stored as SQL `NULL` and never coerced to `0.0`.
-
-The crate exposes a library (`sage_spine`) and a JSON-emitting CLI (`spine`).
-It does not run a server or a background scheduler; an operator or host process
-calls the library or the CLI commands.
-
-## Architecture
+`sage-spine` is a Rust crate and CLI for recording agent model usage, emitting redacted telemetry spans, and queuing crash-safe degraded-turn alerts in SQLite. It exposes the `sage_spine` library and the `spine` binary with no background daemon or listening socket.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Berkeley Mono, JetBrains Mono, IBM Plex Mono, ui-monospace, Consolas, monospace", "primaryColor": "#fafaf7", "primaryTextColor": "#1a1a1a", "primaryBorderColor": "#1a1a1a", "lineColor": "#3a3a3a", "secondaryColor": "#efefe7", "tertiaryColor": "#e2e2da", "clusterBkg": "#f4f4ee", "clusterBorder": "#8a8a82"}}}%%
 flowchart TD
     CLI["spine CLI"] --> STORE["SpineStore"]
     CLI --> LEDGER["UsageLedger"]
     CLI --> SENDER["flush_pending"]
-    LIB["library callers"] --> STORE
+    LIB["Library callers"] --> STORE
     LIB --> LEDGER
-    LIB --> TELEM["telemetry builders"]
-    STORE --> MACHINE["SpineAlert state machine"]
+    LIB --> TELEM["Telemetry builders"]
+    STORE --> MACHINE["AlertChannelModel"]
     STORE --> DB[("SQLite WAL")]
     LEDGER --> DB
     SENDER --> STORE
-    SENDER --> HTTP["HTTP Telegram-compatible endpoint"]
+    SENDER --> HTTP["HTTP alert endpoint"]
 ```
 
 ## Quick start
 
-Build and inspect the CLI:
+Build the binary and run the local test suite:
 
-```bash
-cargo build --offline
-cargo run --offline --bin spine -- --help
-cargo run --offline --bin spine -- alert-open --channel ops --summary "degraded: db down"
-cargo run --offline --bin spine -- alert-list
+```sh
+cargo build --bin spine
+CARGO_BUILD_JOBS=1 cargo test -- --test-threads=1
 ```
 
-Record a model call and read the ledger rollup:
+Open an incident, list the outbox, record model calls with known and unknown cost, and inspect the rollup using a disposable database:
 
-```bash
-cargo run --offline --bin spine -- ledger-record-call \
+```sh
+SPINE_TMP="$(mktemp -d)"
+export SAGE_SPINE_DB="$SPINE_TMP/spine.db"
+
+./target/debug/spine alert-open --channel ops --summary "degraded: primary model down"
+./target/debug/spine alert-list
+
+./target/debug/spine ledger-record-call \
   --trace-id trace-1 --agent-id agent-1 \
   --model gpt-4o --provider openai \
   --input-tokens 120 --output-tokens 30 --cost-usd 0.042
 
-# Omit --cost-usd when the provider did not report a cost.
-cargo run --offline --bin spine -- ledger-record-call \
+# Omit --cost-usd when provider pricing is unknown (stored as SQL NULL).
+./target/debug/spine ledger-record-call \
   --trace-id trace-2 --agent-id agent-1 \
   --model local-model --provider local \
   --input-tokens 40 --output-tokens 10
 
-cargo run --offline --bin spine -- ledger-rollup --agent-id agent-1
+./target/debug/spine ledger-rollup --agent-id agent-1
+rm -rf "$SPINE_TMP"
 ```
 
-Deliver pending alerts to a Telegram-compatible endpoint:
+## Capabilities
 
-```bash
-cargo run --offline --bin spine -- alert-flush \
-  --endpoint "https://api.telegram.org/bot<TOKEN>/sendMessage" \
-  --chat-id "424242" \
-  --bot-token "<TOKEN>"
+- Durable outbox in SQLite WAL for degraded-turn alerts (`pending`, `sent`, `arrived`, `stale`, `delivered`, `abandoned`) with guarded transitions, restart recovery (`alert-recover`), and Telegram-compatible HTTP delivery (`alert-flush`).
+- Nullable-cost usage ledger (`UsageLedger`) storing unpriced model calls as SQL `NULL` rather than coercing to `0.0`, while rejecting negative, `NaN`, and `inf` costs at validation and CLI parsing boundaries.
+- OpenTelemetry `gen_ai.*` and `sage.*` span constructors (`build_gen_ai_span`, `build_turn_span`) paired with `scrub_text` and `scrub_json` redaction helpers in `sage-spine`.
+
+## Development and checks
+
+Run the local CI script before opening a pull request:
+
+```sh
+./scripts/ci.sh
 ```
 
-The database defaults to `~/.sage/spine/spine.db`. Override it with `--db` or
-`SAGE_SPINE_DB`. `--db` is a global flag and may appear before or after the
-subcommand. Tests, lints, and formatting are covered by `cargo test`,
-`cargo clippy --all-targets -- -D warnings`, and `cargo fmt --check`.
+All changes to `main` go through a pull request reviewed by `@nelsondsouza-dev` (`.github/CODEOWNERS`).
 
 ## Docs
 
-- [Documentation home](docs/index.md)
-- [Knowledge map](docs/knowledge-map/sage-spine-knowledge-map.md)
-- [End-to-end summary](docs/knowledge-map/sage-spine-summary.md)
-- [Tutorial: learn sage-spine](docs/tutorials/learn-sage-spine.md)
-- [How-to: deliver degraded alerts](docs/how-to/how-to-deliver-degraded-alerts.md)
-- [Reference: CLI and store API](docs/reference/cli-and-store-api.md)
-- [Explanation: architecture and invariants](docs/explanation/architecture-and-invariants.md)
+- [Documentation index](docs/index.md)
+- [Tutorials](docs/tutorials/index.md): [Walkthrough](docs/tutorials/learn-sage-spine.md)
+- [How-to guides](docs/how-to/index.md): [Delivery workflow](docs/how-to/how-to-deliver-degraded-alerts.md), [Trace and billing records](docs/how-to/how-to-record-traces-and-ledger.md)
+- [Reference](docs/reference/index.md): [CLI and store API](docs/reference/cli-and-store-api.md)
+- [Explanation](docs/explanation/index.md): [Architecture and design](docs/explanation/architecture-and-design.md)
 
-## License & Attribution
+## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE) with mandatory
-attribution preserved in [`NOTICE`](NOTICE) — Copyright 2026 Nelson D'Souza
-(Dsouza Data Labs).
+Licensed under the [Apache License, Version 2.0](LICENSE) with attribution preserved in [NOTICE](NOTICE).

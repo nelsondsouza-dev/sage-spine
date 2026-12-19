@@ -1,25 +1,23 @@
 # Contributing to sage-spine
 
-Thank you for helping improve `sage-spine`!
+Patches and bug fixes for this repository are welcome from external contributors.
 
-## License & Attribution (Inbound = Outbound)
+## Review workflow
 
-By submitting a pull request or patch, you agree that your contributions are licensed
-under the project's **Apache License, Version 2.0** (`LICENSE`), preserving the attribution
-requirements in `NOTICE` (Apache-2.0 Section 4(d) & Section 5).
+Every commit targeting `main` must arrive through a pull request reviewed by `@nelsondsouza-dev`, as configured in [CODEOWNERS](.github/CODEOWNERS). Open an issue first before proposing schema or state-machine changes.
 
-## Before Opening a PR
+## Local verification
 
-- Discuss large architectural or wire-protocol changes in an issue first.
-- Do **not** submit untested or unverified automated changes: every behavioral fix should
-  include real tests exercising the actual code paths (no mock-only theater).
-- Never add `unsafe` code (`unsafe_code = "forbid"`), `.unwrap()` calls in library/bin code
-  (`unwrap_used = "deny"`), hardcoded local paths/hostnames, or secrets.
-
-## Required Local Checks
+GitHub Actions is intentionally disabled in this repository to avoid cloud CI costs. Run the local CI script before opening a pull request:
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
+./scripts/ci.sh
 ```
+
+Running that script checks formatting (`cargo fmt --all --check`), enforces Clippy (`cargo clippy --all-targets -- -D warnings`), and executes the test suite single-threaded (`CARGO_BUILD_JOBS=1 cargo test -- --test-threads=1`).
+
+All Rust code must preserve `#![forbid(unsafe_code)]`, avoid `.unwrap()` calls in library and binary targets, and include real tests exercising SQLite stores and HTTP delivery.
+
+## Inbound and outbound licensing
+
+Submitting a contribution means you license your work under the [Apache License, Version 2.0](LICENSE) and preserve the attribution notice in [NOTICE](NOTICE) per Apache-2.0 Section 4(d) and Section 5.
