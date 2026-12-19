@@ -75,7 +75,7 @@ pub enum Command {
         input_tokens: i64,
         #[arg(long)]
         output_tokens: i64,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true, value_parser = parse_cost_usd)]
         cost_usd: Option<f64>,
     },
     /// Roll up usage calls, optionally for one agent.
@@ -192,6 +192,13 @@ fn dispatch_ledger(db: &Path, command: Command) -> Result<()> {
         }
         _ => Err(anyhow::anyhow!("alert command routed to ledger dispatch")),
     }
+}
+
+fn parse_cost_usd(raw: &str) -> std::result::Result<f64, String> {
+    let parsed: f64 = raw
+        .parse()
+        .map_err(|_| format!("invalid cost_usd '{raw}'"))?;
+    crate::ledger::validate_cost_usd(parsed).map_err(|err| err.to_string())
 }
 
 fn now_millis() -> i64 {
@@ -430,6 +437,32 @@ mod tests {
                 assert_eq!(limit, 10);
             }
             other => panic!("expected ledger-list, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_and_negative_cost_usd_args() {
+        for raw in ["inf", "-inf", "NaN", "-0.01"] {
+            let err = Cli::try_parse_from([
+                "spine",
+                "ledger-record-call",
+                "--trace-id",
+                "trace-1",
+                "--agent-id",
+                "agent-1",
+                "--model",
+                "gpt-4o",
+                "--provider",
+                "openai",
+                "--input-tokens",
+                "1",
+                "--output-tokens",
+                "2",
+                "--cost-usd",
+                raw,
+            ])
+            .expect_err("invalid cost_usd must fail CLI parsing");
+            assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
         }
     }
 }

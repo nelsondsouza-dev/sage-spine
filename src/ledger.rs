@@ -74,6 +74,15 @@ pub struct UsageRollup {
     pub failed_tool_results: u64,
 }
 
+pub fn validate_cost_usd(cost: f64) -> Result<f64> {
+    if !cost.is_finite() || cost < 0.0 {
+        return Err(SpineError::Validation(format!(
+            "usage call cost_usd must be finite and non-negative, got {cost}"
+        )));
+    }
+    Ok(cost)
+}
+
 #[derive(Clone)]
 pub struct UsageLedger {
     pub(crate) conn: Arc<Mutex<Connection>>,
@@ -110,6 +119,9 @@ impl UsageLedger {
     }
 
     pub fn record_call(&self, call: &UsageCall) -> Result<()> {
+        if let Some(cost) = call.cost_usd {
+            validate_cost_usd(cost)?;
+        }
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO usage_calls (
@@ -462,6 +474,41 @@ mod tests {
         let all = ledger.list_calls(None, 10)?;
         assert_eq!(all.len(), 4);
         assert_eq!(all[0].id, "b-new");
+        Ok(())
+    }
+
+    #[test]
+    fn record_call_rejects_non_finite_and_negative_cost_without_inserting() -> Result<()> {
+        let ledger = UsageLedger::open_in_memory()?;
+        ledger.record_call(&sample_call("baseline", "agent-a", 5, 2, Some(0.1), 100))?;
+
+        for (idx, bad_cost) in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -0.01]
+            .into_iter()
+            .enumerate()
+        {
+            let err = ledger
+                .record_call(&sample_call(
+                    &format!("bad-{idx}"),
+                    "agent-a",
+                    10,
+                    5,
+                    Some(bad_cost),
+                    200,
+                ))
+                .expect_err("non-finite or negative cost must fail");
+            assert!(
+                matches!(err, SpineError::Validation(_)),
+                "expected validation error for {bad_cost}, got {err:?}"
+            );
+        }
+
+        let calls = ledger.list_calls(None, 10)?;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "baseline");
+        let rollup = ledger.rollup(None)?;
+        assert_eq!(rollup.total_calls, 1);
+        assert!((rollup.known_cost_usd - 0.1).abs() < 1e-9);
+        assert_eq!(rollup.unknown_cost_calls, 0);
         Ok(())
     }
 }

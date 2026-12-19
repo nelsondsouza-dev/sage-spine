@@ -717,3 +717,41 @@ async fn usage_ledger_preserves_null_unknown_cost_and_redacts_telemetry() -> any
 
     Ok(())
 }
+
+#[test]
+fn cli_ledger_record_call_rejects_non_finite_and_negative_cost() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db_path = dir.path().join("spine.db");
+    let bin = env!("CARGO_BIN_EXE_spine");
+
+    for bad_cost in ["inf", "-inf", "NaN", "-0.01"] {
+        let output = std::process::Command::new(bin)
+            .arg("--db")
+            .arg(&db_path)
+            .args([
+                "ledger-record-call",
+                "--trace-id",
+                "trace-bad",
+                "--agent-id",
+                "agent-bad",
+                "--model",
+                "gpt-4o",
+                "--provider",
+                "openai",
+                "--input-tokens",
+                "10",
+                "--output-tokens",
+                "5",
+                "--cost-usd",
+                bad_cost,
+            ])
+            .output()?;
+        assert!(
+            !output.status.success(),
+            "expected failure for --cost-usd {bad_cost}"
+        );
+    }
+
+    assert!(!db_path.exists(), "invalid CLI cost must not create DB");
+    Ok(())
+}
