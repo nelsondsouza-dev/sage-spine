@@ -28,15 +28,13 @@ brew install sage-spine
 
 **Prebuilt binaries:** Download the archive for your platform and verify it with `SHA256SUMS.txt` on the [GitHub Releases](https://github.com/nelsondsouza-dev/sage-spine/releases) page.
 
-**Cargo:**
+**Cargo ([crates.io](https://crates.io/crates/sage-spine)):**
 
 ```sh
 cargo binstall sage-spine
-# or build from source:
-cargo install --git https://github.com/nelsondsouza-dev/sage-spine sage-spine
+# or build from crates.io:
+cargo install sage-spine
 ```
-
-(Once published on crates.io, `cargo install sage-spine` will also work.)
 
 ## Quick start
 
