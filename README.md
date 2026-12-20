@@ -17,6 +17,27 @@ flowchart TD
     SENDER --> HTTP["HTTP alert endpoint"]
 ```
 
+## Install
+
+**Homebrew (macOS Apple Silicon & Linux):**
+
+```sh
+brew tap nelsondsouza-dev/tap
+brew install sage-spine
+```
+
+**Prebuilt binaries:** Download the archive for your platform and verify it with `SHA256SUMS.txt` on the [GitHub Releases](https://github.com/nelsondsouza-dev/sage-spine/releases) page.
+
+**Cargo:**
+
+```sh
+cargo binstall sage-spine
+# or build from source:
+cargo install --git https://github.com/nelsondsouza-dev/sage-spine sage-spine
+```
+
+(Once published on crates.io, `cargo install sage-spine` will also work.)
+
 ## Quick start
 
 Build the binary and run the local test suite:
