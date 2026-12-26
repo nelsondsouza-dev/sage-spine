@@ -2,6 +2,8 @@
 
 `sage-spine` is a Rust crate and CLI for recording agent model usage, emitting redacted telemetry spans, and queuing crash-safe degraded-turn alerts in SQLite. It exposes the `sage_spine` library and the `spine` binary with no background daemon or listening socket.
 
+This is one of the tools I built for Sage, my personal assistant. [How Sage works](https://www.nelsondsouza.dev/work/sage).
+
 ```mermaid
 flowchart TD
     CLI["spine CLI"] --> STORE["SpineStore"]
